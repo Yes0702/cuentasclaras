@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <!-- Debe ir primero: habilita COOP/COEP (SharedArrayBuffer) en GitHub Pages y el modo offline (PWA). -->
+    <script src="./coi-serviceworker.js"></script>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#090D16" />
+    <meta name="description" content="Control de calidad y conversión de videos e imágenes para pantallas y broadcast. Todo se procesa en tu dispositivo." />
+    <link rel="manifest" href="./manifest.json" />
+    <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+    <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="BroadcastQC" />
+    <title>BroadcastQC Studio</title>
+  </head>
+  <body class="bg-ink-950 text-slate-200 antialiased">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
