@@ -393,6 +393,7 @@
   /* El recuadro del fondo de emergencia siempre es verde claro: sus letras van oscuras también en modo oscuro. */
   #feCard label, #feCard .hint, #feCard .bar-label, #feCard .bar-label span{ color:#17382B !important; opacity:1 !important; }
   #feCard .hint b{ color:#0B3D2C; }
+  #feAutoBox > div > div, #feAutoBox > div > label{ color:#17382B !important; }
   .grupo-ing-head .s-txt{ font-size:14px; font-weight:700; }
   .grupo-ing-head .s-sub{ font-size:11.5px; color:var(--ink-soft); margin-top:1px; }
   .grupo-ing .chev{ color:var(--ink-mute); font-size:11px; }
@@ -1296,6 +1297,7 @@
           <select id="feAporteFuente" class="mono-input" style="margin-bottom:4px;"><option value="disponible">💵 Dinero disponible</option><option value="ahorrado">🏦 Ya lo tenía ahorrado</option></select>
           <div class="hint" style="margin-bottom:8px; line-height:1.4;">Si sale del dinero disponible, se anota en Gastos (en azul) como Ahorro y baja tu disponible.</div>
           <button class="btn-ghost" style="margin-top:8px;" onclick="registrarAporteFondoEmergencia()">+ Agregar aporte</button>
+          <div id="feAutoBox"></div>
           <label style="margin-top:16px;">Aporte mensual (opcional)</label>
           <input type="text" inputmode="numeric" id="feAporte" class="mono-input" placeholder="0">
           <label>% anual interés compuesto (opcional)</label>
@@ -2290,7 +2292,7 @@ function ccGrupoSync(tipo){ return CC_GRUPOS_SYNC.find(g=> g.tipo === tipo); }
 function ccUsaHistorialIngreso(s){ return Object.keys((s && s.ingresoPrincipalPorMes) || {}).length > 0; }
 function ccConfigFondo(s){
   const f = s.fondoEmergencia || {};
-  return { meses: f.meses, ahorrado: f.ahorrado, aporteMensual: f.aporteMensual, tasaAnual: f.tasaAnual };
+  return { meses: f.meses, ahorrado: f.ahorrado, aporteMensual: f.aporteMensual, tasaAnual: f.tasaAnual, auto: f.auto, autoUltimo: f.autoUltimo };
 }
 function ccDatosIngreso(s){
   return { ingresoPrincipal: s.ingresoPrincipal || null };
@@ -2368,7 +2370,7 @@ function ccHuellaSync(s){
      sin id (abonos a capital) se unen si los dos solo agregaron al final.
    - Si los dos cambiaron el mismo campo de otra forma, no se puede unir solo. */
 const CC_CAMPOS_ACUMULADOS = new Set(["saldo","interesPagado","interesAcumuladoNoPagado","cuotasPagadas","ahorrado","interesGenerado"]);
-const CC_CAMPOS_DERIVADOS = new Set(["activo","pago","fechaPagada","fechaUltimoCalculo","ultimoAbono","cumplidaEn","interesDesde"]);
+const CC_CAMPOS_DERIVADOS = new Set(["activo","pago","fechaPagada","fechaUltimoCalculo","ultimoAbono","cumplidaEn","interesDesde","autoUltimo"]);
 function ccUnirValor3(b, l, c, campo){
   const J = ccJSONEstable;
   if(J(l) === J(c)) return { ok:true, v:l };
@@ -2379,7 +2381,7 @@ function ccUnirValor3(b, l, c, campo){
   }
   if(campo && CC_CAMPOS_DERIVADOS.has(campo)){
     // Se recalculan después de unir; mientras tanto se deja el más reciente/no vacío.
-    if(campo === "fechaUltimoCalculo" || campo === "ultimoAbono" || campo === "interesDesde") return { ok:true, v: String(l||"") > String(c||"") ? l : c };
+    if(campo === "fechaUltimoCalculo" || campo === "ultimoAbono" || campo === "interesDesde" || campo === "autoUltimo") return { ok:true, v: String(l||"") > String(c||"") ? l : c };
     if(campo === "cumplidaEn") return { ok:true, v: (l && c) ? (String(l) < String(c) ? l : c) : (l || c) };
     return { ok:true, v: (c !== undefined && c !== null) ? c : l };
   }
@@ -2599,6 +2601,8 @@ function ccUnir3(base, local, nube){
 }
 
 let state = loadState();
+// Aportes automáticos pendientes: unos segundos después de abrir (para traer antes lo de la nube).
+setTimeout(()=>{ try{ ccAplicarAportesAutomaticos(); }catch(e){} }, 4000);
 // Al abrir la app siempre se arranca en el mes actual (no en el último que se miró).
 { const hoyD = new Date(); state.mesActivo = MESES[hoyD.getMonth()]; state.anioActivo = hoyD.getFullYear(); }
 
@@ -3484,7 +3488,7 @@ function ccCerrarEdicionesAlSalir(name){
       verResumenCompleto = false;
       const caja = document.getElementById("resumenCaja"); if(caja) caja.scrollTop = 0;
     }
-    if(name !== "ahorros"){ editingMetaId = null; abonandoMetaId = null; }
+    if(name !== "ahorros"){ editingMetaId = null; abonandoMetaId = null; autoMetaId = null; verAutoFondo = false; }
     if(name !== "presupuesto"){
       editingIngresoId = null; editingRubroIdx = null; editandoPrincipal = false;
       ["addIngresoPanel","addRubroPanel"].forEach(id=>{ const p = document.getElementById(id); if(p) p.style.display = "none"; });
@@ -5295,6 +5299,7 @@ function ccFechaGastoAHoy(){
 // Si la app quedó abierta y ya es otro día, la fecha vuelve a hoy.
 function ccRevisarDiaFormGasto(){
   if(ccFormGastoDia && ccFormGastoDia !== fechaLocalHoy()) ccFechaGastoAHoy();
+  try{ ccAplicarAportesAutomaticos(); }catch(e){ console.warn("aporte automático", e); }
   if(typeof state !== "undefined" && window.ccPuedeEditar !== false && ccRendimientosAlDia(state)){
     saveState();
     if(typeof renderAll === "function") renderAll();
@@ -8704,7 +8709,7 @@ function renderFeHistorial(){
       <div class="r-amount">−${money(Math.abs(h.monto||0))}</div>
     </div>` : `
     <div class="receipt">
-      <div class="r-main"><div class="r-rubro">Aporte al fondo de emergencia</div><div class="r-meta">${esc(h.fecha)}${h.gastoAporteId ? " · salió del dinero disponible" : ""}</div></div>
+      <div class="r-main"><div class="r-rubro">Aporte al fondo de emergencia</div><div class="r-meta">${esc(h.fecha)}${h.auto ? " · 🔁 automático" : ""}${h.gastoAporteId ? " · salió del dinero disponible" : ""}</div></div>
       <div class="r-amount" style="color:var(--brand-dark);">+${money(h.monto)}</div>
       ${esPendiente("feaporte:"+h.id)
         ? `<button class="r-del confirm" onclick="eliminarAporteFondoEmergencia('${h.id}')">✓ Eliminar</button>`
@@ -8769,14 +8774,193 @@ function ccFuenteAporte(idSelect){
   if(el) el.value = "disponible";
   return v === "ahorrado" ? "ahorrado" : "disponible";
 }
-function ccCrearGastoAporte(destino, destinoId, nombreDestino, monto, fecha){
+function ccCrearGastoAporte(destino, destinoId, nombreDestino, monto, fecha, idFijo){
   const f = /^\d{4}-\d{2}-\d{2}$/.test(fecha||"") ? fecha : fechaLocalHoy();
   const d = new Date(f + "T00:00:00");
   const etiqueta = destino === "fondo" ? "Fondo de emergencia" : destino === "meta" ? "Meta " + nombreDestino : "Inversión " + nombreDestino;
-  const g = { id: uid(), fecha: f, mes: MESES[d.getMonth()], anio: d.getFullYear(), rubro: ccRubroAhorroNombre(),
+  const g = { id: idFijo || uid(), fecha: f, mes: MESES[d.getMonth()], anio: d.getFullYear(), rubro: ccRubroAhorroNombre(),
     monto: Math.round(monto), nota: etiqueta, aporteA: destino, aporteAId: destinoId, aporteANombre: nombreDestino };
   state.gastos.push(g);
   return g;
+}
+
+/* ===== Aporte automático (fondo de emergencia y metas) =====
+   Ej.: el banco debita $50.000 los días 15 y 30 a un bolsillo. Ese día la app
+   anota sola el aporte (y, si sale del dinero disponible, su gasto azul de
+   Ahorro). Si no se abre la app ese día, lo anota la próxima vez, sin repetir:
+   cada aporte tiene una marca fija por fecha, así dos celulares no lo duplican
+   y, si se borra el gasto, no vuelve a aparecer. */
+let verAutoFondo = false;
+let autoMetaId = null;
+function ccDiasAuto(cfg){
+  const n = cfg && cfg.frecuencia === "quincenal" ? 2 : 1;
+  return ((cfg && cfg.dias) || []).slice(0, n).map(Number).filter(d=> d >= 1 && d <= 31);
+}
+// Fechas (AAAA-MM-DD) en que tocaba el aporte, desde que se activó hasta hoy, después de 'ultimo'.
+function ccFechasAporteAuto(cfg, ultimo){
+  if(!cfg || !cfg.activo || !(Number(cfg.monto) > 0) || !/^\d{4}-\d{2}-\d{2}$/.test(cfg.desde||"")) return [];
+  const dias = ccDiasAuto(cfg);
+  if(!dias.length) return [];
+  const hoy = fechaLocalHoy();
+  const out = [];
+  let [y, m] = cfg.desde.split("-").map(Number);
+  for(let i = 0; i < 240; i++){
+    const finMes = new Date(y, m, 0).getDate();
+    [...new Set(dias.map(d=> Math.min(d, finMes)))].sort((a,b)=> a-b).forEach(d=>{
+      const f = y + "-" + String(m).padStart(2,"0") + "-" + String(d).padStart(2,"0");
+      if(f >= cfg.desde && f <= hoy && (!ultimo || f > ultimo)) out.push(f);
+    });
+    if(y + "-" + String(m).padStart(2,"0") >= hoy.slice(0,7)) break;
+    if(m === 12){ y++; m = 1; } else m++;
+  }
+  return out;
+}
+function ccProximaFechaAuto(cfg){
+  if(!cfg || !cfg.activo) return "";
+  const dias = ccDiasAuto(cfg);
+  if(!dias.length) return "";
+  const hoy = fechaLocalHoy();
+  const d0 = new Date(); let y = d0.getFullYear(), m = d0.getMonth() + 1;
+  for(let i = 0; i < 3; i++){
+    const finMes = new Date(y, m, 0).getDate();
+    const fs = [...new Set(dias.map(d=> Math.min(d, finMes)))].sort((a,b)=> a-b)
+      .map(d=> y + "-" + String(m).padStart(2,"0") + "-" + String(d).padStart(2,"0")).filter(f=> f > hoy);
+    if(fs.length) return fs[0];
+    if(m === 12){ y++; m = 1; } else m++;
+  }
+  return "";
+}
+function ccTextoAuto(cfg){
+  const d = ccDiasAuto(cfg);
+  const cuando = cfg.frecuencia === "quincenal" ? "los días " + d[0] + " y " + d[1] + " de cada mes" : "el día " + d[0] + " de cada mes";
+  const prox = ccProximaFechaAuto(cfg);
+  return "🔁 " + money(cfg.monto) + " " + cuando + " · " + (cfg.fuente === "ahorrado" ? "ya lo tenía ahorrado" : "sale del dinero disponible")
+    + (prox ? " · próximo: " + ccFormatoFechaCorta(prox) : "");
+}
+function ccAplicarAportesAutomaticos(){
+  if(typeof state === "undefined" || window.ccPuedeEditar === false) return 0;
+  const fe = state.fondoEmergencia || {};
+  const pendientes = ccFechasAporteAuto(fe.auto, fe.autoUltimo).length
+    + (state.metas||[]).reduce((t,m)=> t + ccFechasAporteAuto(m.auto, m.autoUltimo).length, 0);
+  if(!pendientes) return 0;
+  ccRendimientosAlDia(state);
+  const avisos = [];
+  ccFechasAporteAuto(fe.auto, fe.autoUltimo).forEach(f=>{
+    const id = "auto-fe-" + f;
+    fe.historial = fe.historial || [];
+    if(!fe.historial.some(h=> h.id === id)){
+      const monto = Math.round(Number(fe.auto.monto) || 0);
+      const entrada = { id, fecha: f, monto, auto: true };
+      if(fe.auto.fuente !== "ahorrado"){
+        const g = ccCrearGastoAporte("fondo", "fondo", "Fondo de emergencia", monto, f, "g-" + id);
+        entrada.gastoAporteId = g.id; g.aporteRef = id;
+      }
+      fe.ahorrado = Math.round((fe.ahorrado||0) + monto);
+      fe.historial.push(entrada);
+      avisos.push(money(monto) + " al fondo de emergencia");
+    }
+    fe.autoUltimo = f;
+  });
+  (state.metas||[]).forEach(m=>{
+    ccFechasAporteAuto(m.auto, m.autoUltimo).forEach(f=>{
+      const gid = "g-auto-meta-" + m.id + "-" + f;
+      const monto = Math.round(Number(m.auto.monto) || 0);
+      const yaEsta = state.gastos.some(g=> g.id === gid);
+      if(!yaEsta){
+        if(m.auto.fuente !== "ahorrado") ccCrearGastoAporte("meta", m.id, m.nombre, monto, f, gid);
+        m.ahorrado = Math.round((m.ahorrado||0) + monto);
+        if(!m.ultimoAbono || f > m.ultimoAbono) m.ultimoAbono = f;
+        ccMarcarMetaCumplida(m);
+        avisos.push(money(monto) + " a la meta " + m.nombre);
+      }
+      m.autoUltimo = f;
+    });
+  });
+  saveState();
+  renderAll();
+  if(avisos.length) toast("🔁 Aporte automático: " + avisos.join(" · "));
+  return avisos.length;
+}
+function ccHtmlAutoPanel(pref, cfg, onGuardar, onCancelar){
+  cfg = cfg || {};
+  const dias = cfg.dias || [];
+  const quin = cfg.frecuencia === "quincenal";
+  const optDias = sel=> Array.from({length:31}, (_,k)=> k+1).map(d=> `<option value="${d}" ${Number(sel)===d?"selected":""}>Día ${d}</option>`).join("");
+  return `<div onclick="event.stopPropagation();" style="margin-top:8px; padding:12px; border:1px solid rgba(59,130,246,.45); border-radius:12px; background:rgba(59,130,246,.06);">
+      <div style="font-weight:800; font-size:13.5px; margin-bottom:8px;">🔁 Aporte automático</div>
+      <label style="display:flex; align-items:center; gap:10px; text-transform:none; letter-spacing:0; font-weight:600; color:var(--ink); margin-top:0;">
+        <input type="checkbox" id="${pref}Activo" ${cfg.activo!==false ? "checked" : ""} style="width:22px; height:22px; accent-color:var(--brand-dark);"> Activo
+      </label>
+      <label>Monto de cada aporte</label>
+      <input type="text" inputmode="numeric" id="${pref}Monto" class="mono-input" placeholder="Ej: 50.000" value="${cfg.monto ? Number(cfg.monto).toLocaleString('es-CO') : ""}">
+      <label>¿Cada cuánto?</label>
+      <select id="${pref}Frec" class="mono-input" onchange="document.getElementById('${pref}Dia2Box').style.display = this.value==='quincenal' ? 'block' : 'none';">
+        <option value="mensual" ${!quin?"selected":""}>Una vez al mes</option>
+        <option value="quincenal" ${quin?"selected":""}>Dos veces al mes (quincenal)</option>
+      </select>
+      <div class="field-row">
+        <div><label>Día del aporte</label><select id="${pref}Dia1" class="mono-input">${optDias(dias[0]||15)}</select></div>
+        <div id="${pref}Dia2Box" style="display:${quin?"block":"none"};"><label>Segundo día</label><select id="${pref}Dia2" class="mono-input">${optDias(dias[1]||30)}</select></div>
+      </div>
+      <label>¿De dónde sale el dinero?</label>
+      <select id="${pref}Fuente" class="mono-input"><option value="disponible" ${cfg.fuente!=="ahorrado"?"selected":""}>💵 Dinero disponible</option><option value="ahorrado" ${cfg.fuente==="ahorrado"?"selected":""}>🏦 Ya lo tenía ahorrado</option></select>
+      <div class="hint" style="margin:6px 0 8px; line-height:1.4;">Ese día la app lo anota sola. Si sale del dinero disponible, se anota en Gastos (en azul) como Ahorro y baja tu disponible. Si un mes el banco no lo debitó, borra ese gasto azul.</div>
+      <div class="edit-actions">
+        <button class="btn-primary" style="margin:0;" onclick="event.stopPropagation(); ${onGuardar}">Guardar</button>
+        <button class="btn-ghost" style="margin:0;" onclick="event.stopPropagation(); ${onCancelar}">Cancelar</button>
+      </div>
+    </div>`;
+}
+function ccLeerAutoPanel(pref, anterior){
+  const monto = numFromMasked(pref + "Monto");
+  const frecuencia = document.getElementById(pref + "Frec").value === "quincenal" ? "quincenal" : "mensual";
+  const d1 = parseInt(document.getElementById(pref + "Dia1").value) || 1;
+  const d2 = parseInt(document.getElementById(pref + "Dia2").value) || 30;
+  const activo = document.getElementById(pref + "Activo").checked;
+  if(activo && !(monto > 0)){ toast("Escribe el monto de cada aporte."); return null; }
+  if(frecuencia === "quincenal" && d1 === d2){ toast("Elige dos días distintos para el aporte quincenal."); return null; }
+  const dias = frecuencia === "quincenal" ? [Math.min(d1,d2), Math.max(d1,d2)] : [d1];
+  const cfg = { activo, monto, frecuencia, dias, fuente: document.getElementById(pref + "Fuente").value === "ahorrado" ? "ahorrado" : "disponible" };
+  // Empieza a contar desde hoy (no anota hacia atrás). Si no cambió nada, se conserva la fecha de inicio.
+  const igual = anterior && anterior.activo === cfg.activo && Number(anterior.monto) === cfg.monto && anterior.frecuencia === cfg.frecuencia
+    && JSON.stringify(anterior.dias) === JSON.stringify(cfg.dias) && anterior.fuente === cfg.fuente;
+  cfg.desde = igual && anterior.desde ? anterior.desde : fechaLocalHoy();
+  return cfg;
+}
+function ccPintarAutoFondo(){
+  const box = document.getElementById("feAutoBox");
+  if(!box) return;
+  const cfg = (state.fondoEmergencia||{}).auto;
+  if(verAutoFondo){
+    box.innerHTML = ccHtmlAutoPanel("feAuto", cfg, "ccGuardarAutoFondo()", "verAutoFondo=false; ccPintarAutoFondo();");
+    const el = document.getElementById("feAutoMonto"); if(el) maskMiles(el);
+    return;
+  }
+  box.innerHTML = (cfg && cfg.activo ? `<div class="hint" style="margin-top:8px; color:#2F6FD6; font-weight:700; line-height:1.45;">${esc(ccTextoAuto(cfg))}</div>` : "")
+    + `<button class="btn-ghost" style="margin-top:8px;" onclick="verAutoFondo=true; ccPintarAutoFondo();">🔁 ${cfg && cfg.activo ? "Cambiar aporte automático" : "Aporte automático"}</button>`;
+}
+function ccGuardarAutoFondo(){
+  if(!ccPuedeEditarCheck()) return;
+  const fe = state.fondoEmergencia;
+  const cfg = ccLeerAutoPanel("feAuto", fe.auto);
+  if(!cfg) return;
+  fe.auto = cfg;
+  verAutoFondo = false;
+  saveState();
+  toast(cfg.activo ? "Aporte automático guardado ✓" : "Aporte automático pausado");
+  if(!ccAplicarAportesAutomaticos()) renderAll();
+}
+function ccGuardarAutoMeta(id){
+  if(!ccPuedeEditarCheck()) return;
+  const m = (state.metas||[]).find(x=> x.id === id);
+  if(!m) return;
+  const cfg = ccLeerAutoPanel("mAuto_" + id + "_", m.auto);
+  if(!cfg) return;
+  m.auto = cfg;
+  autoMetaId = null;
+  saveState();
+  toast(cfg.activo ? "Aporte automático guardado ✓" : "Aporte automático pausado");
+  if(!ccAplicarAportesAutomaticos()) renderAll();
 }
 function ccTextoAporteA(g){
   if(!g || !g.aporteA) return "";
@@ -8938,6 +9122,7 @@ function renderAhorros(){
   if(document.activeElement !== inpAp) setMasked(inpAp, state.fondoEmergencia.aporteMensual);
   if(document.activeElement !== inpT) inpT.value = state.fondoEmergencia.tasaAnual || "";
   renderAhorrosLigero();
+  ccPintarAutoFondo();
   renderFeHistorial();
   renderInversiones();
 
@@ -9019,8 +9204,13 @@ function renderAhorros(){
              </div>
            </div>`
         : `<button class="btn-ghost" style="margin-top:0;" onclick="event.stopPropagation(); abonandoMetaId='${m.id}'; renderAhorros();">Agregar ahorro</button>`}
+      ${autoMetaId===m.id
+        ? ccHtmlAutoPanel("mAuto_" + m.id + "_", m.auto, `ccGuardarAutoMeta('${m.id}')`, "autoMetaId=null; renderAhorros();")
+        : (m.auto && m.auto.activo ? `<div class="hint" style="margin-top:8px; color:#2F6FD6; font-weight:700; line-height:1.45;">${esc(ccTextoAuto(m.auto))}</div>` : "")
+          + `<button class="btn-ghost" style="margin-top:8px;" onclick="event.stopPropagation(); autoMetaId='${m.id}'; renderAhorros();">🔁 ${m.auto && m.auto.activo ? "Cambiar aporte automático" : "Aporte automático"}</button>`}
     </div>`;
   }).join("") + ccHtmlMetasCumplidas(metasCumplidas);
+  if(autoMetaId){ const el = document.getElementById("mAuto_" + autoMetaId + "_Monto"); if(el) maskMiles(el); }
   if(editingMetaId){
     ["emO_","emA_"].forEach(pref=>{
       const el = document.getElementById(pref+editingMetaId);
